@@ -11,6 +11,142 @@ library(haven)
 library(dplyr)
 library(purrr)
 
+# caret 7 writes `$xNames` onto the object returned by xgbTree. xgboost 3
+# returns an ALTREP booster, so that assignment fails and every resample
+# reports a missing Accuracy. This wrapper keeps caret's tuning and returns
+# a plain list caret can annotate. The booster itself is in `$booster`.
+xgbTree_compat_model <- function() {
+  model <- caret::getModelInfo("xgbTree", regex = FALSE)[[1]]
+
+  model$fit <- function(x, y, wts, param, lev, last, classProbs, ...) {
+    if (!inherits(x, "xgb.DMatrix")) {
+      x <- as.matrix(x)
+    }
+    params <- list(
+      eta = param$eta,
+      max_depth = param$max_depth,
+      gamma = param$gamma,
+      colsample_bytree = param$colsample_bytree,
+      min_child_weight = param$min_child_weight,
+      subsample = param$subsample
+    )
+    if (is.factor(y)) {
+      if (length(lev) == 2) {
+        y <- ifelse(y == lev[1], 1, 0)
+        params$objective <- "binary:logistic"
+      } else {
+        y <- as.numeric(y) - 1
+        params$objective <- "multi:softprob"
+        params$num_class <- length(lev)
+      }
+    } else {
+      params$objective <- "reg:squarederror"
+    }
+    if (!inherits(x, "xgb.DMatrix")) {
+      x <- xgboost::xgb.DMatrix(x, label = y, missing = NA)
+    } else {
+      xgboost::setinfo(x, "label", y)
+    }
+    if (!is.null(wts)) {
+      xgboost::setinfo(x, "weight", wts)
+    }
+    booster <- xgboost::xgb.train(
+      params = params,
+      data = x,
+      nrounds = param$nrounds,
+      verbose = 0
+    )
+    list(booster = booster)
+  }
+
+  predict_booster <- function(modelFit, newdata, nrounds = NULL) {
+    if (is.null(nrounds)) {
+      predict(modelFit$booster, newdata)
+    } else {
+      predict(modelFit$booster, newdata, iterationrange = c(1L, as.integer(nrounds)))
+    }
+  }
+
+  model$predict <- function(modelFit, newdata, submodels = NULL) {
+    if (!inherits(newdata, "xgb.DMatrix")) {
+      newdata <- xgboost::xgb.DMatrix(data = as.matrix(newdata), missing = NA)
+    }
+    classify <- function(out) {
+      if (length(modelFit$obsLevels) == 2) {
+        ifelse(out >= 0.5, modelFit$obsLevels[1], modelFit$obsLevels[2])
+      } else {
+        out <- matrix(out, ncol = length(modelFit$obsLevels), byrow = TRUE)
+        modelFit$obsLevels[apply(out, 1, which.max)]
+      }
+    }
+    out <- predict_booster(modelFit, newdata)
+    if (identical(modelFit$problemType, "Classification")) {
+      out <- classify(out)
+    }
+    if (!is.null(submodels)) {
+      tmp <- vector(mode = "list", length = nrow(submodels) + 1)
+      tmp[[1]] <- out
+      for (j in seq_along(submodels$nrounds)) {
+        tmp_pred <- predict_booster(modelFit, newdata, submodels$nrounds[j])
+        if (identical(modelFit$problemType, "Classification")) {
+          tmp_pred <- classify(tmp_pred)
+        }
+        tmp[[j + 1]] <- tmp_pred
+      }
+      out <- tmp
+    }
+    out
+  }
+
+  model$prob <- function(modelFit, newdata, submodels = NULL) {
+    if (!inherits(newdata, "xgb.DMatrix")) {
+      newdata <- xgboost::xgb.DMatrix(data = as.matrix(newdata), missing = NA)
+    }
+    as_prob <- function(out) {
+      if (length(modelFit$obsLevels) == 2) {
+        out <- cbind(out, 1 - out)
+        colnames(out) <- modelFit$obsLevels
+      } else {
+        out <- matrix(out, ncol = length(modelFit$obsLevels), byrow = TRUE)
+        colnames(out) <- modelFit$obsLevels
+      }
+      as.data.frame(out, stringsAsFactors = TRUE)
+    }
+    out <- as_prob(predict_booster(modelFit, newdata))
+    if (!is.null(submodels)) {
+      tmp <- vector(mode = "list", length = nrow(submodels) + 1)
+      tmp[[1]] <- out
+      for (j in seq_along(submodels$nrounds)) {
+        tmp[[j + 1]] <- as_prob(predict_booster(modelFit, newdata, submodels$nrounds[j]))
+      }
+      out <- tmp
+    }
+    out
+  }
+
+  model$varImp <- function(object, numTrees = NULL, ...) {
+    imp <- xgboost::xgb.importance(object$xNames, model = object$booster)
+    imp <- as.data.frame(imp, stringsAsFactors = TRUE)[, 1:2]
+    rownames(imp) <- as.character(imp[, 1])
+    imp <- imp[, 2, drop = FALSE]
+    colnames(imp) <- "Overall"
+    missing <- object$xNames[!(object$xNames %in% rownames(imp))]
+    if (length(missing)) {
+      missing_imp <- data.frame(Overall = rep(0, times = length(missing)))
+      rownames(missing_imp) <- missing
+      imp <- rbind(imp, missing_imp)
+    }
+    imp
+  }
+
+  model$predictors <- function(x, ...) {
+    imp <- xgboost::xgb.importance(x$xNames, model = x$booster)
+    x$xNames[x$xNames %in% imp$Feature]
+  }
+
+  model
+}
+
 # 1. Function for reading data ----
 read_data <- function(input_path_IR, input_path_MR, input_path_PR) {
   # Read Individual Women's Data and prepare for merging
@@ -997,7 +1133,7 @@ run_models <- function(country, model_list, outcome_var, short_model = FALSE) {
       y = as.factor(train_dummy_y._insurance),
       trControl = train_control,
       tuneGrid = tune_grid,
-      method = "xgbTree",
+      method = xgbTree_compat_model(),
       metric = "Accuracy",
       verbose = FALSE
     )
@@ -1013,7 +1149,7 @@ run_models <- function(country, model_list, outcome_var, short_model = FALSE) {
       data = train_insurance,
       trControl = train_control,
       tuneGrid = final_grid,
-      method = "xgbTree",
+      method = xgbTree_compat_model(),
       metric = "Accuracy",
       verbose = FALSE
     )
@@ -1042,7 +1178,7 @@ run_models <- function(country, model_list, outcome_var, short_model = FALSE) {
     # get shapley values
     shap_values <- xgb.plot.shap(data = as.matrix(train_insurance[,-1]),
                                  features = colnames(train_insurance)[-1],
-                                 model = xgboost_insurance_cv$finalModel,
+                                 model = xgboost_insurance_cv$finalModel$booster,
                                  top_n = NULL,
                                  plot = FALSE)
     shap_importance <- colMeans(abs(shap_values$shap_contrib))
@@ -2011,11 +2147,7 @@ create_corrplot <- function(short_model = FALSE, outcome_var = outcome_var) {
 # Create function to make the out-of-sample predictions and create district- and region-level maps
 make_OOB_predictions_and_maps <- function(outcome_var = outcome_var, map_type = "all") {
   file_names <- list.files(path = "DataRaw/IPUMS/", full.names = TRUE)
-  countries <- c("Benin","Burkina.Faso","Burundi","Cameroon", "Chad",
-                 "DRC","Republic.of.the.Congo","Cote.dIvoire","Eswatini","Ethiopia","The.Gambia",
-                 "Ghana","Guinea","Kenya","Lesotho","Liberia","Madagascar", "Malawi",
-                 "Mali", "Mauritania", "Namibia", "Niger", "Nigeria", "Rwanda", "Senegal","South.Africa",
-                 "Sierra.Leone", "Tanzania", "Togo", "Uganda", "Zambia", "Zimbabwe")
+  countries <- c("Namibia")
 
   # 0. SETUP -----
   # read in GADM data for Lesotho
@@ -2163,7 +2295,7 @@ make_OOB_predictions_and_maps <- function(outcome_var = outcome_var, map_type = 
           data = train_insurance,
           trControl = train_control,
           tuneGrid = tune_grid,
-          method = "xgbTree",
+          method = xgbTree_compat_model(),
           metric = "Accuracy",
           verbose = FALSE
         )
@@ -2178,7 +2310,7 @@ make_OOB_predictions_and_maps <- function(outcome_var = outcome_var, map_type = 
                                              data = train_insurance,
                                              trControl = train_control,
                                              tuneGrid = final_grid,
-                                             method = "xgbTree",
+                                             method = xgbTree_compat_model(),
                                              metric = "Accuracy",
                                              verbose = FALSE
         )
@@ -2313,7 +2445,9 @@ make_OOB_predictions_and_maps <- function(outcome_var = outcome_var, map_type = 
       }
       if (country == last(countries)) {
         summary_stats_coverage_merged <- st_drop_geometry(summary_stats_coverage_merged)
-        write.xlsx(summary_stats_coverage_merged, paste0("L:/research_assistants/Pepe/MLPaper/Tables_Figures/summary_stats_by_district/",map_type,"/summary_stats_",outcome_var,".xlsx"))
+        summary_xlsx <- paste0("Tables_Figures/summary_stats_by_district/", map_type, "/summary_stats_", outcome_var, ".xlsx")
+        dir.create(dirname(summary_xlsx), recursive = TRUE, showWarnings = FALSE)
+        write.xlsx(summary_stats_coverage_merged, summary_xlsx)
       }
       
       cli::cli_alert_info("test_after_write.xlsx")
@@ -2405,7 +2539,9 @@ make_OOB_predictions_and_maps <- function(outcome_var = outcome_var, map_type = 
       }
       if (country == last(countries)) {
         summary_stats_coverage_merged <- st_drop_geometry(summary_stats_coverage_merged)
-        write.xlsx(summary_stats_coverage_merged, paste0("L:/research_assistants/Pepe/MLPaper/Tables_Figures/summary_stats_by_district/",map_type,"/summary_stats_",outcome_var,".xlsx"))
+        summary_xlsx <- paste0("Tables_Figures/summary_stats_by_district/", map_type, "/summary_stats_", outcome_var, ".xlsx")
+        dir.create(dirname(summary_xlsx), recursive = TRUE, showWarnings = FALSE)
+        write.xlsx(summary_stats_coverage_merged, summary_xlsx)
       }
 
       ## create region averages
@@ -2496,7 +2632,9 @@ make_OOB_predictions_and_maps <- function(outcome_var = outcome_var, map_type = 
       }
       if (country == last(countries)) {
         summary_stats_coverage_merged <- st_drop_geometry(summary_stats_coverage_merged)
-        write.xlsx(summary_stats_coverage_merged, paste0("Tables_Figures/summary_stats_by_district/",map_type,"/summary_stats_",outcome_var,".xlsx"))
+        summary_xlsx <- paste0("Tables_Figures/summary_stats_by_district/", map_type, "/summary_stats_", outcome_var, ".xlsx")
+        dir.create(dirname(summary_xlsx), recursive = TRUE, showWarnings = FALSE)
+        write.xlsx(summary_stats_coverage_merged, summary_xlsx)
       }
 
       ## create region averages
