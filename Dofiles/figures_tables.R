@@ -61,10 +61,10 @@ models <- c("importance_subset", "importance_general", "shap_importance")
 #
 # %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
-# CALL THE FUNCTION:
-for (outcome_var in outcome_vars) {
-  do.call(create_boxplots, list(outcome_var = outcome_var, short_model = FALSE))
-}
+# # CALL THE FUNCTION:
+# for (outcome_var in outcome_vars) {
+#   do.call(create_boxplots, list(outcome_var = outcome_var, short_model = FALSE))
+# }
 
 # %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 #
@@ -73,13 +73,13 @@ for (outcome_var in outcome_vars) {
 # %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
 # CALL FUNCTION: Create variable importance plots
-for (outcome_var in outcome_vars) {
-  for (model in c("shap_importance")) {
-    for (rank in c(FALSE)) {
-      do.call(create_importance_plot, list(path = path_importance, model = model, rank = rank, outcome_var = outcome_var, short_model = FALSE))
-    }
-  }
-}
+# for (outcome_var in outcome_vars) {
+#   for (model in c("shap_importance")) {
+#     for (rank in c(FALSE)) {
+#       do.call(create_importance_plot, list(path = path_importance, model = model, rank = rank, outcome_var = outcome_var, short_model = FALSE))
+#     }
+#   }
+# }
 
 # %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 #
@@ -170,9 +170,10 @@ for (outcome_var in outcome_vars) {
 # VI. Performance Table (main model specifications) ----
 #
 # %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
 model_size <- ifelse(short_model == FALSE, "long", "short")
-for model_size in c("long", "short") {
-  short_model <- ifelse(model_size == "long", FALSE, TRUE)
+for (model_size in c("long", "short")) {
+  model_size <- ifelse(model_size == "long", FALSE, TRUE)
   for (outcome_var in outcome_vars) {
     cli::cli_alert_info(paste0("Creating performance table for model type: ", model_size, ", outcome variable: ", outcome_var))
     for (country in countries) {
@@ -348,7 +349,7 @@ write.xlsx(average_performance_df_long_total, paste0("Tables_Figures/average_per
 #
 # %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
-outcome_vars <- c("insurance")
+outcome_vars <- c("insurance", "visitHF12m", "locationBirth", "postnatalcheck")
 for (outcome_var in outcome_vars) {
   do.call(create_wealth_quintile_plots, list(outcome_var = outcome_var, short_model = FALSE))
 }
