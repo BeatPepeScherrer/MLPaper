@@ -34,7 +34,7 @@ country_list <- list(
   Malawi = list(country = "Malawi", country_code = "MW"),
   Nigeria = list(country = "Nigeria", country_code = "NG"),
   Niger = list(country = "Niger", country_code = "NI"),
-  Namibia = list(country = "Namibia", country_code = "NA"),
+  Namibia = list(country = "Namibia", country_code = "NM"),
   Rwanda = list(country = "Rwanda", country_code = "RW"),
   Sao.Tome = list(country = "Sao.Tome", country_code = "ST"),
   South.Africa = list(country = "South.Africa", country_code = "ZA"),
@@ -48,13 +48,13 @@ country_list <- list(
   Zimbabwe = list(country = "Zimbabwe", country_code = "ZW")
 )
 
-outcome_vars <- c("insurance","locationBirth","postnatalcheck", "visitHF12m")
+outcome_vars <- c("insurance","locationBirth","postnatalcheck","visitHF12m")
 
 # Source function script
 source("Dofiles/dhs_functions.R")
 
 # CALL THE FUNCTION
-map_types <- c("predicted_census_district", "predicted_dhs_region_long", "predicted_dhs_region_short", "average_dhs_region")
+map_types <- c("predicted_census_district","predicted_dhs_region_long", "predicted_dhs_region_short", "average_dhs_region")
 for (map_type in map_types) {
   for (outcome_var in outcome_vars) {
     do.call(make_OOB_predictions_and_maps, list(outcome_var = outcome_var, map_type = map_type))
